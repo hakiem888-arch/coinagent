@@ -46,7 +46,7 @@ from futures.ai_gatekeeper import (
 )
 from futures.provider_router import FuturesProviderRouter
 
-APP_VERSION = "7.4.0-bbrsi-vs-ai"
+APP_VERSION = "7.4.1-bbrsi-vs-ai"
 BB_PERIOD = 20
 BB_STD = 2.0
 RSI_PERIOD = 14
@@ -1011,15 +1011,24 @@ class SimpleStore:
                 behavior_tag TEXT NOT NULL DEFAULT 'NEW_UNRATED',
                 ai_notes TEXT NOT NULL DEFAULT '',
                 updated_ms BIGINT NOT NULL DEFAULT 0)""")
-            for col_name, col_def in (
-                ("avg_max_r", "REAL NOT NULL DEFAULT 0"),
-                ("learned_tp_r", "REAL NOT NULL DEFAULT 0"),
-                ("learned_trail_be_r", "REAL NOT NULL DEFAULT 0"),
+            conn.commit()
+            is_pg = bool(getattr(conn, "is_postgres", False))
+            for col_name, pg_def, sq_def in (
+                ("avg_max_r", "DOUBLE PRECISION NOT NULL DEFAULT 0", "REAL NOT NULL DEFAULT 0"),
+                ("learned_tp_r", "DOUBLE PRECISION NOT NULL DEFAULT 0", "REAL NOT NULL DEFAULT 0"),
+                ("learned_trail_be_r", "DOUBLE PRECISION NOT NULL DEFAULT 0", "REAL NOT NULL DEFAULT 0"),
             ):
                 try:
-                    conn.execute(f"ALTER TABLE simple_coin_profiles ADD COLUMN {col_name} {col_def}")
+                    if is_pg:
+                        conn.execute(f"ALTER TABLE simple_coin_profiles ADD COLUMN IF NOT EXISTS {col_name} {pg_def}")
+                    else:
+                        conn.execute(f"ALTER TABLE simple_coin_profiles ADD COLUMN {col_name} {sq_def}")
+                    conn.commit()
                 except Exception:
-                    pass
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
             conn.execute("""CREATE TABLE IF NOT EXISTS simple_ai_trade_reviews (
                 review_id TEXT PRIMARY KEY,
                 signal_id TEXT NOT NULL,
