@@ -579,7 +579,7 @@ def render_dashboard(engine, settings: ScanSettings, auto_scan: bool):
         st.session_state["simple_last_scan_monotonic"] = time.monotonic() - max(0.0, float(settings.interval_seconds) - 3.0)
         due = False
     else:
-        due = auto_scan and (time.monotonic() - last_tick >= max(15.0, float(settings.interval_seconds) - 1.0))
+        due = auto_scan and (time.monotonic() - last_tick >= max(10.0, float(settings.interval_seconds) - 5.0))
 
     if manual_scan or due:
         with st.spinner("Memindai market Futures untuk BOT A (BB+RSI) vs BOT B (BOT A + AI)…"):
@@ -794,8 +794,50 @@ def render_dashboard(engine, settings: ScanSettings, auto_scan: bool):
         )
 
 
+def inject_anti_blank_watchdog() -> None:
+    """Prevent blank/white screen after idle tab or mobile screen sleep and recover WebSocket disconnects."""
+    st.components.v1.html(
+        """
+        <script>
+        (function() {
+            const parentWin = window.parent;
+            if (!parentWin || parentWin.__coinagentWatchdogInstalled) return;
+            parentWin.__coinagentWatchdogInstalled = true;
+
+            let hiddenAt = null;
+            parentWin.document.addEventListener("visibilitychange", function() {
+                if (parentWin.document.hidden) {
+                    hiddenAt = Date.now();
+                } else if (hiddenAt && (Date.now() - hiddenAt > 75000)) {
+                    // Reload cleanly if tab/phone slept > 75s so Streamlit WebSocket never hangs blank
+                    parentWin.location.reload();
+                }
+            });
+
+            // Check every 15s: if Streamlit root container is empty/blank or disconnected overlay stuck, reload
+            setInterval(function() {
+                try {
+                    const doc = parentWin.document;
+                    const appRoot = doc.querySelector('[data-testid="stAppViewContainer"]');
+                    const txtLen = appRoot ? (appRoot.innerText || "").trim().length : 0;
+                    const connStatus = doc.querySelector('[data-testid="stConnectionStatus"]');
+                    const isDisconnected = connStatus && /connecting|disconnect|error/i.test(connStatus.innerText || "");
+                    if (!appRoot || txtLen < 20 || isDisconnected) {
+                        parentWin.location.reload();
+                    }
+                } catch (e) {}
+            }, 15000);
+        })();
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
 def main():
     st.set_page_config(page_title="CoinAgentX BOT A (BB+RSI) vs BOT B (BOT A + AI)", page_icon="⚔️", layout="wide")
+    inject_anti_blank_watchdog()
     st.markdown(
         "<style>.block-container{max-width:1380px;padding-top:1.3rem}"
         "[data-testid=stMetric]{border:1px solid rgba(128,128,128,.25);border-radius:10px;padding:10px}</style>",
@@ -1091,7 +1133,8 @@ def main():
         ai_entry_filter_enabled=bool(ai_entry_filter_enabled),
         ai_notify_telegram=bool(ai_notify_telegram),
     )
-    fragment = st.fragment(run_every=f"{scan_interval}s" if auto_scan else None)
+    _tick_every = min(15, max(5, int(scan_interval)))
+    fragment = st.fragment(run_every=f"{_tick_every}s" if auto_scan else None)
     fragment(render_dashboard)(engine, settings, auto_scan)
 
 
